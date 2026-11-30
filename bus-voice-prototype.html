@@ -1,0 +1,1174 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#000000">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <title>소리길 - 시각장애인 버스 내비게이션 v2.3</title>
+    <!-- 1. 구글 실시간 사물 인식 AI (COCO-SSD) -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+    <!-- 2. 실시간 숫자 판독 AI (Tesseract.js OCR) -->
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: Arial, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+        background: #000000;
+        color: #ffd700;
+      }
+
+      * {
+        box-sizing: border-box;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      html, body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #000000;
+        touch-action: manipulation;
+      }
+
+      #bgCamera {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        z-index: 1;
+        pointer-events: none;
+        opacity: 0.25;
+      }
+
+      video, canvas {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+
+      main {
+        position: relative;
+        z-index: 10;
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+        height: 100dvh;
+      }
+
+      /* 상단 상태바 */
+      #topBar {
+        flex: 0 0 auto;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 12px 16px;
+        background: #111111;
+        border-bottom: 3px solid #443a00;
+        font-size: 15px;
+        font-weight: 800;
+        color: #ffffff;
+        gap: 8px;
+      }
+
+      #routeText {
+        color: #00ff88;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      #gpsStatus {
+        color: #ffd700;
+        flex-shrink: 0;
+      }
+
+      /* 상단 66%: 메인 진행 영역 */
+      #primaryZone {
+        flex: 6.6;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 15px;
+        width: 100%;
+        border: 0;
+        border-bottom: 10px solid #ffd700;
+        padding: 22px;
+        background: rgba(0, 0, 0, 0.86);
+        color: #ffd700;
+        font: inherit;
+        font-weight: 900;
+        text-align: center;
+        cursor: pointer;
+        transition: background-color 150ms ease;
+      }
+
+      #primaryZone.mode-listening { background: rgba(45, 38, 0, 0.94); border: 8px solid #ffffff; }
+      #primaryZone.color-green    { background: rgba(0, 80, 25, 0.92); color: #ffffff; }
+      #primaryZone.color-blue     { background: rgba(0, 45, 115, 0.92); color: #ffffff; }
+      #primaryZone.color-red      { background: rgba(115, 10, 10, 0.92); color: #ffffff; }
+      #primaryZone.color-yellow   { background: rgba(100, 80, 0, 0.92); color: #ffffff; }
+      #primaryZone.mode-match     { background: rgba(0, 115, 40, 0.96); border: 12px solid #00ff88; color: #ffffff; }
+      #primaryZone.mode-warning   { background: rgba(130, 75, 0, 0.96); border: 10px solid #ffaa00; color: #ffffff; }
+      #primaryZone.mode-dropoff   { background: rgba(145, 0, 0, 0.96); border: 12px solid #ff4444; color: #ffffff; }
+
+      #stepPill {
+        font-size: clamp(18px, 4.6vw, 23px);
+        background: #ffd700;
+        color: #000000;
+        padding: 6px 18px;
+        border-radius: 999px;
+        font-weight: 900;
+      }
+
+      #mainTitle {
+        font-size: clamp(29px, 8vw, 44px);
+        line-height: 1.28;
+        word-break: keep-all;
+        text-shadow: 0 4px 12px #000000;
+      }
+
+      #mainGuide {
+        font-size: clamp(18px, 4.6vw, 23px);
+        color: #e0e0e0;
+        word-break: keep-all;
+      }
+
+      /* 하단 34%: 보조 조작 버튼 2분할 */
+      #secondaryBar {
+        flex: 3.4;
+        display: flex;
+        width: 100%;
+      }
+
+      .sec-btn {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        border: 0;
+        padding: 14px;
+        background: rgba(18, 15, 0, 0.95);
+        color: #ffffff;
+        font: inherit;
+        font-weight: 900;
+        text-align: center;
+        cursor: pointer;
+      }
+
+      .sec-btn:first-child {
+        border-right: 6px solid #ffd700;
+      }
+
+      .sec-title {
+        font-size: clamp(22px, 5.8vw, 32px);
+        color: #ffd700;
+        word-break: keep-all;
+      }
+
+      .sec-sub {
+        font-size: clamp(15px, 3.8vw, 19px);
+        color: #cccccc;
+        word-break: keep-all;
+      }
+
+      /* 키보드 가림 방지 상단 밀착형 입력 모달 */
+      #inputModal {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100dvh;
+        z-index: 100;
+        background: #000000;
+        display: none;
+        flex-direction: column;
+        justify-content: flex-start;
+        gap: 14px;
+        padding: 16px;
+        overflow-y: auto;
+      }
+
+      #inputModal.open {
+        display: flex;
+      }
+
+      .modal-header {
+        font-size: 22px;
+        font-weight: 900;
+        color: #ffd700;
+        text-align: center;
+        padding-bottom: 8px;
+        border-bottom: 3px solid #ffd700;
+      }
+
+      .input-group {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .input-group label {
+        font-size: 19px;
+        font-weight: 800;
+        color: #ffffff;
+      }
+
+      .input-group input {
+        width: 100%;
+        padding: 14px;
+        font-size: 22px;
+        font-weight: 900;
+        background: #1a1a1a;
+        color: #ffd700;
+        border: 4px solid #ffd700;
+        border-radius: 10px;
+        outline: none;
+      }
+
+      .input-group input:focus {
+        border-color: #00ff88;
+        background: #002211;
+      }
+
+      .modal-actions {
+        display: flex;
+        gap: 10px;
+        height: 76px;
+        margin-top: 6px;
+      }
+
+      .modal-btn {
+        flex: 1;
+        border: 0;
+        border-radius: 12px;
+        font-size: 24px;
+        font-weight: 900;
+        cursor: pointer;
+      }
+
+      #confirmInputBtn {
+        background: #ffd700;
+        color: #000000;
+      }
+
+      #cancelInputBtn {
+        background: #333333;
+        color: #ffffff;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="bgCamera" aria-hidden="true">
+      <video id="video" playsinline muted></video>
+      <canvas id="canvas"></canvas>
+    </div>
+
+    <main>
+      <div id="topBar" role="region" aria-label="실시간 경로 및 GPS 상태">
+        <span id="routeText">🚩 출발지·도착지 입력 대기</span>
+        <span id="gpsStatus">🛰️ GPS 대기</span>
+      </div>
+
+      <button
+        id="primaryZone"
+        type="button"
+        aria-label="메인 진행 버튼. 누르면 마이크 권한을 요청합니다. 권한을 허용한 뒤 출발지와 도착지를 말씀하세요."
+      >
+        <span id="stepPill">실전 내비게이션 v2.3</span>
+        <span id="mainTitle">위쪽 화면을 톡 치고<br>어디서 어디로 가는지 말씀하세요</span>
+        <span id="mainGuide">예: "방배역에서 사당역" 또는 도착지만 "강남역"</span>
+      </button>
+
+      <div id="secondaryBar">
+        <button
+          id="leftSubBtn"
+          type="button"
+          class="sec-btn"
+          aria-label="왼쪽 아래 보조 버튼. 누르면 정류소 이름을 직접 입력하는 창이 열립니다."
+        >
+          <span class="sec-title" id="leftTitle">텍스트 직접 입력</span>
+          <span class="sec-sub" id="leftSub">음성이 안 될 때 출발·도착 입력</span>
+        </button>
+
+        <button
+          id="rightSubBtn"
+          type="button"
+          class="sec-btn"
+          aria-label="오른쪽 아래 버튼. 한 번 치면 다시 듣기, 두 번 연속 치면 초기화합니다."
+        >
+          <span class="sec-title" id="rightTitle">다시 듣기</span>
+          <span class="sec-sub" id="rightSub">두 번 치면 처음부터</span>
+        </button>
+      </div>
+    </main>
+
+    <!-- 키보드에 가리지 않는 상단 밀착형 직접 입력 패널 -->
+    <form id="inputModal" role="dialog" aria-modal="true" aria-label="출발 및 도착 정류소 직접 입력창">
+      <div class="modal-header">정류소 이름 직접 입력</div>
+
+      <div class="input-group">
+        <label for="startInputBox">1. 출발 정류소 (비우면 현재 GPS 위치)</label>
+        <input
+          id="startInputBox"
+          type="text"
+          enterkeyhint="next"
+          placeholder="예: 방배역 (비우면 자동 GPS)"
+          autocomplete="off"
+        />
+      </div>
+
+      <div class="input-group">
+        <label for="endInputBox">2. 도착 정류소 (필수 입력)</label>
+        <input
+          id="endInputBox"
+          type="text"
+          enterkeyhint="search"
+          placeholder="예: 사당역, 강남역"
+          autocomplete="off"
+        />
+      </div>
+
+      <div class="modal-actions">
+        <button id="cancelInputBtn" type="button" class="modal-btn">취소</button>
+        <button id="confirmInputBtn" type="submit" class="modal-btn">버스 검색</button>
+      </div>
+    </form>
+
+    <script>
+      (() => {
+        const video = document.getElementById("video");
+        const canvas = document.getElementById("canvas");
+        const ctx = canvas.getContext("2d");
+
+        const routeText = document.getElementById("routeText");
+        const gpsStatus = document.getElementById("gpsStatus");
+        const primaryZone = document.getElementById("primaryZone");
+        const stepPill = document.getElementById("stepPill");
+        const mainTitle = document.getElementById("mainTitle");
+        const mainGuide = document.getElementById("mainGuide");
+
+        const leftSubBtn = document.getElementById("leftSubBtn");
+        const leftTitle = document.getElementById("leftTitle");
+        const leftSub = document.getElementById("leftSub");
+        const rightSubBtn = document.getElementById("rightSubBtn");
+
+        const inputModal = document.getElementById("inputModal");
+        const startInputBox = document.getElementById("startInputBox");
+        const endInputBox = document.getElementById("endInputBox");
+        const cancelInputBtn = document.getElementById("cancelInputBtn");
+
+        const workCanvas = document.createElement("canvas");
+        const workCtx = workCanvas.getContext("2d", { willReadFrequently: true });
+
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+        let appStage = 0;
+        let startStation = null;
+        let endStation = null;
+        let validBuses = [];
+        let selectedBusIdx = 0;
+        let targetBusNumber = "";
+
+        let objectModel = null;
+        let ocrWorker = null;
+        let isScanning = false;
+        let isReadingOCR = false;
+        let stream = null;
+        let wakeLock = null;
+        let gpsWatchId = null;
+
+        let preAlertSpoken = false;
+        let finalAlertSpoken = false;
+
+        let lastSpoken = "위쪽 화면을 톡 치고 출발 정류소와 도착 정류소를 말씀하세요.";
+        let lastSpeakTime = 0;
+        let lastDetectedBusBox = null;
+        let lastDetectedColorInfo = { name: "버스", css: "color-green" };
+        let busHoldFrames = 0;
+
+        async function keepScreenAwake() {
+          if ("wakeLock" in navigator) {
+            try { wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {}
+          }
+        }
+
+        function vibrate(pattern) {
+          if ("vibrate" in navigator) navigator.vibrate(pattern);
+        }
+
+        function speak(msg, force = false) {
+          const now = Date.now();
+          if (!force && now - lastSpeakTime < 3500) return;
+          lastSpeakTime = now;
+          lastSpoken = msg;
+
+          if (!("speechSynthesis" in window)) return;
+          window.speechSynthesis.cancel();
+          const u = new SpeechSynthesisUtterance(msg);
+          u.lang = "ko-KR";
+          u.rate = 0.96;
+          window.speechSynthesis.speak(u);
+        }
+
+        function updateMainUI(pill, title, guide, modeClass = "") {
+          stepPill.textContent = pill;
+          mainTitle.innerHTML = title;
+          mainGuide.textContent = guide;
+          primaryZone.className = modeClass;
+        }
+
+        function extractValidLatLng(stationObj) {
+          const rawLat = parseFloat(stationObj.gpsY || stationObj.tmY || "0");
+          const rawLng = parseFloat(stationObj.gpsX || stationObj.tmX || "0");
+          const isValidWgs84 = rawLat >= 33 && rawLat <= 39 && rawLng >= 124 && rawLng <= 132;
+          return {
+            lat: isValidWgs84 ? rawLat : null,
+            lng: isValidWgs84 ? rawLng : null
+          };
+        }
+
+        function openInputModal() {
+          vibrate(150);
+          startInputBox.value = "";
+          endInputBox.value = "";
+          inputModal.classList.add("open");
+          speak("정류소 직접 입력창이 열렸습니다. 출발 정류소와 도착 정류소를 입력한 뒤 키보드의 검색이나 아래 노란 버튼을 누르세요.", true);
+          setTimeout(() => endInputBox.focus(), 150);
+        }
+
+        function closeInputModal() {
+          inputModal.classList.remove("open");
+        }
+
+        inputModal.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const sVal = startInputBox.value.trim();
+          const eVal = endInputBox.value.trim();
+          if (!eVal) {
+            vibrate([100, 50, 100]);
+            speak("도착 정류소 이름을 반드시 입력해 주세요.", true);
+            endInputBox.focus();
+            return;
+          }
+          closeInputModal();
+          executeRealRouteSearch(sVal, eVal);
+        });
+
+        cancelInputBtn.addEventListener("click", () => {
+          vibrate(100);
+          closeInputModal();
+          speak("입력을 취소했습니다.", true);
+        });
+
+        async function fetchSeoulApi(apiPath) {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 10000);
+          try {
+            const res = await fetch(apiPath, { signal: controller.signal });
+            if (!res.ok) {
+              const result = await res.json().catch(() => ({}));
+              throw new Error(result.error || "서울시 버스 서버 연결 지연");
+            }
+            const json = await res.json();
+            return json?.msgBody?.itemList || [];
+          } catch (error) {
+            if (error.name === "AbortError") {
+              throw new Error("서울시 버스 서버 연결 지연");
+            }
+            throw error;
+          } finally {
+            clearTimeout(timeoutId);
+          }
+        }
+
+        async function searchStationsByName(keyword) {
+          const clean = keyword.replace(/(정류장|정류소|앞|출구|에서|까지|로|으로)/g, "").trim();
+          const query = new URLSearchParams({ keyword: clean });
+          const list = await fetchSeoulApi(`/api/seoul-bus/stations/name?${query.toString()}`);
+          return list
+            .filter((s) => s.arsId && s.arsId !== "0")
+            .map((s) => {
+              const coords = extractValidLatLng(s);
+              return {
+                name: s.stNm || s.stationNm,
+                arsId: s.arsId,
+                stId: s.stId || s.stationId,
+                lat: coords.lat,
+                lng: coords.lng
+              };
+            });
+        }
+
+        function getNearbyStationsByGps() {
+          return new Promise((resolve, reject) => {
+            if (!("geolocation" in navigator)) {
+              reject(new Error("GPS 미지원 기기"));
+              return;
+            }
+            navigator.geolocation.getCurrentPosition(
+              async (pos) => {
+                try {
+                  gpsStatus.textContent = "🛰️ GPS 수신됨";
+                  const query = new URLSearchParams({
+                    longitude: String(pos.coords.longitude),
+                    latitude: String(pos.coords.latitude),
+                    radius: "450"
+                  });
+                  const list = await fetchSeoulApi(`/api/seoul-bus/stations/position?${query.toString()}`);
+                  const valid = list
+                    .filter((s) => s.arsId && s.arsId !== "0")
+                    .map((s) => {
+                      const coords = extractValidLatLng(s);
+                      return {
+                        name: s.stationNm,
+                        arsId: s.arsId,
+                        stId: s.stationId,
+                        lat: coords.lat || pos.coords.latitude,
+                        lng: coords.lng || pos.coords.longitude
+                      };
+                    });
+                  if (valid.length === 0) reject(new Error("반경 450m 내 정류소 없음"));
+                  else resolve(valid);
+                } catch (err) {
+                  reject(err);
+                }
+              },
+              () => reject(new Error("GPS 위치 권한을 허용해 주세요")),
+              { enableHighAccuracy: true, timeout: 5000 }
+            );
+          });
+        }
+
+        async function findRealDirectBuses(startKeyword, endKeyword) {
+          const startCandidates = startKeyword
+            ? await searchStationsByName(startKeyword)
+            : await getNearbyStationsByGps();
+
+          if (!startCandidates || startCandidates.length === 0) {
+            throw new Error(`'${startKeyword || "현재 위치"}' 정류소를 찾지 못했습니다.`);
+          }
+
+          const endCandidates = await searchStationsByName(endKeyword);
+          if (!endCandidates || endCandidates.length === 0) {
+            throw new Error(`'${endKeyword}' 정류소를 찾지 못했습니다.`);
+          }
+
+          const endStationRoutesMap = [];
+          for (const endSt of endCandidates.slice(0, 4)) {
+            const routes = await fetchSeoulApi(
+              `/api/seoul-bus/stations/${encodeURIComponent(endSt.arsId)}/routes`
+            );
+            endStationRoutesMap.push({ station: endSt, routes });
+          }
+
+          let bestStartStation = null;
+          let bestEndStation = null;
+          let matchedBuses = [];
+
+          for (const stCandidate of startCandidates.slice(0, 4)) {
+            const startRoutes = await fetchSeoulApi(
+              `/api/seoul-bus/stations/${encodeURIComponent(stCandidate.arsId)}/routes`
+            );
+
+            for (const sBus of startRoutes) {
+              for (const endEntry of endStationRoutesMap) {
+                const eBus = endEntry.routes.find(
+                  (eb) => (eb.busRouteId && eb.busRouteId === sBus.busRouteId) || eb.rtNm === sBus.rtNm
+                );
+
+                if (eBus) {
+                  const startOrd = parseInt(sBus.staOrd || "0", 10);
+                  const endOrd = parseInt(eBus.staOrd || "999", 10);
+
+                  if (startOrd > 0 && endOrd > startOrd) {
+                    const stopCount = endOrd - startOrd;
+                    bestStartStation = stCandidate;
+                    bestEndStation = endEntry.station;
+
+                    const arriveText = sBus.arrmsg1 && sBus.arrmsg1.trim() !== ""
+                      ? sBus.arrmsg1
+                      : "운행 대기 중 (차고지 출발 전)";
+
+                    matchedBuses.push({
+                      rtNm: sBus.rtNm,
+                      arrmsg1: arriveText,
+                      busType: sBus.busType1 === "1" ? "저상버스" : "일반버스",
+                      stopCount: stopCount,
+                      adirection: sBus.adirection ? sBus.adirection + " 방면" : ""
+                    });
+                    break;
+                  }
+                }
+              }
+            }
+            if (matchedBuses.length > 0) break;
+          }
+
+          if (matchedBuses.length === 0) {
+            throw new Error(`'${startCandidates[0].name}'에서 '${endCandidates[0].name}'까지 한 번에 가는 직통 버스가 없습니다.`);
+          }
+
+          const uniqueBuses = [];
+          const seen = new Set();
+          for (const b of matchedBuses) {
+            if (!seen.has(b.rtNm)) {
+              seen.add(b.rtNm);
+              uniqueBuses.push(b);
+            }
+          }
+
+          return {
+            startStation: bestStartStation,
+            endStation: bestEndStation,
+            buses: uniqueBuses
+          };
+        }
+
+        function parseVoiceRoute(rawText) {
+          const text = rawText.replace(/(가고\s*싶어|가려고|알려줘|추천해줘|버스|정류장|정류소)/g, "").trim();
+          if (text.includes("에서")) {
+            const [s, e] = text.split("에서");
+            return { start: s.trim(), end: e.trim() };
+          }
+          if (text.includes("부터")) {
+            const [s, e] = text.split("부터");
+            return { start: s.trim(), end: e.replace("까지", "").trim() };
+          }
+          return { start: "", end: text };
+        }
+
+        async function executeRealRouteSearch(startKw, endKw) {
+          if (!endKw) {
+            speak("도착 정류소 이름이 비어 있습니다. 다시 입력해 주세요.", true);
+            return;
+          }
+
+          vibrate(150);
+          updateMainUI(
+            "서울시 실제 노선 검증 중...",
+            "[" + (startKw || "현재 GPS 위치") + " ➔ " + endKw + "]<br>정방향 직통 버스를 조회하고 있습니다",
+            "정류장 순번과 실시간 도착 시간을 확인 중입니다"
+          );
+          speak((startKw || "현재 위치") + "에서 " + endKw + "까지 가는 실제 직통 버스를 조회하고 있습니다.", true);
+
+          try {
+            const result = await findRealDirectBuses(startKw, endKw);
+            startStation = result.startStation;
+            endStation = result.endStation;
+            validBuses = result.buses;
+            selectedBusIdx = 0;
+            appStage = 1;
+
+            routeText.textContent = `🚩 ${startStation.name}(${startStation.arsId}) ➔ ${endStation.name}`;
+            announceSelectedBus();
+          } catch (err) {
+            vibrate([300, 100, 300]);
+            updateMainUI(
+              "검색 결과 없음 / 오류",
+              err.message,
+              "왼쪽 아래 [텍스트 직접 입력] 또는 위쪽 음성 버튼으로 다시 시도해 주세요"
+            );
+            speak(err.message + " 다시 입력해 주세요.", true);
+          }
+        }
+
+        function announceSelectedBus() {
+          const bus = validBuses[selectedBusIdx];
+          targetBusNumber = bus.rtNm;
+
+          vibrate([200, 100, 200]);
+          updateMainUI(
+            `직통 추천 (${selectedBusIdx + 1}/${validBuses.length}) · ${bus.stopCount}정거장 이동`,
+            `[${bus.rtNm}번] ${bus.busType}<br>${bus.arrmsg1}`,
+            `${startStation.name}(${startStation.arsId}) 승차 ➔ ${endStation.name} 하차 · 타시려면 위쪽 터치`
+          );
+
+          leftTitle.textContent = "다른 추천 버스";
+          leftSub.textContent = `직통 노선 ${validBuses.length}개 중 전환`;
+
+          const msg =
+            `${startStation.name} 정류장에서 ${endStation.name}까지 ${bus.stopCount}정거장 이동하는 ` +
+            `${bus.rtNm}번 ${bus.busType}를 추천합니다. 현재 ${bus.arrmsg1}. ` +
+            `이 버스를 타시려면 위쪽 화면을 치고, 다른 추천 버스를 보시려면 왼쪽 아래를 누르세요.`;
+          speak(msg, true);
+        }
+
+        // ★ [통합된 2단계 강제 잠금 해제 마이크 호출 함수]
+        async function listenVoiceRoute() {
+          keepScreenAwake();
+
+          if (!SpeechRecognition) {
+            openInputModal();
+            return;
+          }
+
+          // 기존에 재생 중인 음성 안내가 있으면 즉시 중단하여 마이크 점유 충돌 방지
+          if ("speechSynthesis" in window) {
+            window.speechSynthesis.cancel();
+          }
+
+          try {
+            if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+              updateMainUI(
+                "마이크 권한을 사용할 수 없습니다",
+                "이 페이지에서는 마이크 권한 요청을 할 수 없습니다",
+                "HTTPS 주소로 열린 페이지를 사용해 주세요. 미리보기 안에서 안 되면 새 브라우저 탭으로 열어주세요"
+              );
+              speak(
+                "마이크 권한을 요청할 수 없습니다. HTTPS 주소로 열린 페이지를 사용해 주세요. 미리보기 안에서 안 되면 새 브라우저 탭으로 열어주세요.",
+                true
+              );
+              return;
+            }
+
+            // Request permission from the browser, then release the temporary audio stream.
+            const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            audioStream.getTracks().forEach((track) => track.stop());
+
+            // Start speech recognition after the user grants microphone access.
+            const rec = new SpeechRecognition();
+            rec.lang = "ko-KR";
+            rec.interimResults = false;
+            rec.continuous = false;
+
+            rec.onstart = () => {
+              vibrate(200);
+              updateMainUI(
+                "마이크 켜짐 - 말씀하세요",
+                "출발지와 도착지를 말씀하세요<br>(예: 방배역에서 강남역)",
+                "도착지만 말씀하시면 현재 GPS 정류장에서 자동 출발합니다",
+                "mode-listening"
+              );
+            };
+
+            rec.onresult = (e) => {
+              const raw = e.results[0][0].transcript.trim();
+              const parsed = parseVoiceRoute(raw);
+              executeRealRouteSearch(parsed.start, parsed.end);
+            };
+
+            rec.onerror = (e) => {
+              vibrate([100, 50, 100]);
+              updateMainUI(
+                "음성 인식 오류 (" + e.error + ")",
+                "왼쪽 아래 [텍스트 직접 입력]을 눌러<br>출발지와 도착지를 입력하세요",
+                "현재 환경에서 음성 인식이 제한되어 있습니다"
+              );
+              speak("음성 인식이 제한되었습니다. 왼쪽 아래 텍스트 직접 입력 버튼을 눌러주세요.", true);
+            };
+
+            rec.start();
+          } catch (err) {
+            vibrate([100, 50, 100]);
+            let title = "마이크를 사용할 수 없습니다";
+            let message =
+              "브라우저 사이트 설정에서 마이크를 허용한 뒤 다시 눌러주세요";
+            let guide = "주소창의 사이트 설정에서 마이크 권한을 확인해 주세요";
+
+            if (err.name === "NotFoundError" || err.name === "DevicesNotFoundError") {
+              title = "마이크를 찾을 수 없습니다";
+              message = "마이크가 연결되어 있는지 확인해 주세요";
+              guide = "마이크를 연결한 뒤 화면을 다시 눌러주세요";
+            } else if (err.name === "NotReadableError" || err.name === "TrackStartError") {
+              title = "마이크를 사용할 수 없습니다";
+              message = "다른 앱에서 마이크를 사용 중인지 확인해 주세요";
+              guide = "마이크를 사용하는 앱을 닫고 다시 시도해 주세요";
+            } else if (err.name === "SecurityError") {
+              title = "안전한 연결이 필요합니다";
+              message = "HTTPS로 열린 페이지에서 마이크 권한을 요청할 수 있습니다";
+              guide = "미리보기 안에서 안 되면 새 브라우저 탭으로 열어주세요";
+            }
+
+            updateMainUI(
+              title,
+              message + "<br>왼쪽 아래 [텍스트 직접 입력]도 사용할 수 있습니다",
+              guide
+            );
+            speak(message + ". 왼쪽 아래 텍스트 직접 입력도 사용할 수 있습니다.", true);
+          }
+        }
+
+        function detectBusColor(bbox) {
+          const [bx, by, bw, bh] = bbox;
+          workCanvas.width = video.videoWidth;
+          workCanvas.height = video.videoHeight;
+          workCtx.drawImage(video, 0, 0, workCanvas.width, workCanvas.height);
+
+          const startX = Math.max(0, Math.floor(bx + bw * 0.2));
+          const endX = Math.min(workCanvas.width, Math.floor(bx + bw * 0.8));
+          const startY = Math.max(0, Math.floor(by + bh * 0.45));
+          const endY = Math.min(workCanvas.height, Math.floor(by + bh * 0.85));
+
+          const imgData = workCtx.getImageData(
+            startX, startY, Math.max(1, endX - startX), Math.max(1, endY - startY)
+          ).data;
+
+          let votes = { green: 0, blue: 0, red: 0, yellow: 0 };
+          for (let i = 0; i < imgData.length; i += 16) {
+            const r = imgData[i] / 255, g = imgData[i + 1] / 255, b = imgData[i + 2] / 255;
+            const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+            const s = max === 0 ? 0 : d / max, v = max;
+            if (s < 0.28 || v < 0.2 || v > 0.95) continue;
+
+            let h = 0;
+            if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+            else if (max === g) h = ((b - r) / d + 2) * 60;
+            else h = ((r - g) / d + 4) * 60;
+
+            if (h >= 340 || h <= 22) votes.red++;
+            else if (h >= 38 && h <= 68) votes.yellow++;
+            else if (h >= 75 && h <= 165) votes.green++;
+            else if (h >= 185 && h <= 255) votes.blue++;
+          }
+
+          let best = "none", maxCount = 8;
+          for (const [color, count] of Object.entries(votes)) {
+            if (count > maxCount) { maxCount = count; best = color; }
+          }
+
+          const map = {
+            green:  { name: "초록색 지선버스", css: "color-green" },
+            blue:   { name: "파란색 간선버스", css: "color-blue" },
+            red:    { name: "빨간색 광역버스", css: "color-red" },
+            yellow: { name: "노란색 순환버스", css: "color-yellow" },
+            none:   { name: "버스", css: "color-green" }
+          };
+          return map[best];
+        }
+
+        async function startCameraWatch() {
+          appStage = 2;
+          vibrate([150, 100, 150]);
+
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } },
+              audio: false
+            });
+            video.srcObject = stream;
+            await video.play();
+
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            isScanning = true;
+            busHoldFrames = 0;
+
+            updateMainUI(
+              `2단계: [${targetBusNumber}번] 카메라 감시 중`,
+              `차도 쪽으로 핸드폰을 드세요<br>[${targetBusNumber}번]이 오면 알려줍니다`,
+              `버스에 타신 뒤 위쪽 화면을 톡 치면 실제 GPS 하차 추적을 시작합니다`
+            );
+            leftTitle.textContent = "번호 즉시 판독";
+            leftSub.textContent = "수동으로 번호판 읽기";
+
+            speak(`${targetBusNumber}번 버스를 카메라로 감시합니다. 탑승하신 뒤에는 위쪽 화면을 눌러 하차 알람을 켜주세요.`, true);
+            scanLoop();
+          } catch (err) {
+            updateMainUI(
+              `탑승 대기 중 (카메라 권한 없음)`,
+              `[${targetBusNumber}번] 버스에 타신 뒤<br>위쪽 화면을 톡 쳐주세요`,
+              `탑승 후 화면을 치면 [${endStation.name}] 실제 GPS 하차 추적을 시작합니다`
+            );
+            speak(`카메라 없이 진행합니다. ${targetBusNumber}번 버스에 탑승하신 뒤 위쪽 화면을 누르세요.`, true);
+          }
+        }
+
+        function stopCameraStream() {
+          isScanning = false;
+          if (stream) {
+            stream.getTracks().forEach((t) => t.stop());
+            stream = null;
+          }
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+
+        async function scanLoop() {
+          if (!isScanning || appStage !== 2 || !objectModel) return;
+
+          const predictions = await objectModel.detect(video);
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+          const busPred = predictions.find((p) => p.class === "bus" && p.score >= 0.5);
+
+          if (busPred) {
+            const [x, y, w, h] = busPred.bbox;
+            lastDetectedBusBox = busPred.bbox;
+            busHoldFrames += 1;
+
+            const colorInfo = detectBusColor(busPred.bbox);
+            lastDetectedColorInfo = colorInfo;
+
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = 10;
+            ctx.strokeRect(x, y, w, h);
+
+            const centerX = x + w / 2;
+            let dir = "정면";
+            if (centerX < canvas.width * 0.35) dir = "왼쪽";
+            else if (centerX > canvas.width * 0.65) dir = "오른쪽";
+
+            updateMainUI(
+              `버스 포착 (${dir})`,
+              `${dir}에 ${colorInfo.name}<br>번호를 확인하고 있습니다...`,
+              "핸드폰을 흔들지 말고 유지해 주세요",
+              colorInfo.css
+            );
+
+            vibrate([200, 120, 200]);
+            speak(`${dir}에 ${colorInfo.name}가 접근 중입니다.`);
+
+            if (busHoldFrames === 3 && !isReadingOCR) {
+              readBusNumber(true);
+            }
+          } else {
+            busHoldFrames = 0;
+            lastDetectedBusBox = null;
+          }
+
+          if (isScanning && appStage === 2) {
+            setTimeout(() => requestAnimationFrame(scanLoop), 320);
+          }
+        }
+
+        async function readBusNumber(isAuto = false) {
+          if (!isScanning || !ocrWorker || isReadingOCR) return;
+          isReadingOCR = true;
+
+          if (!isAuto) {
+            vibrate(150);
+            speak("버스 번호를 읽고 있습니다.", true);
+          }
+
+          try {
+            workCanvas.width = video.videoWidth;
+            workCanvas.height = video.videoHeight;
+
+            if (lastDetectedBusBox) {
+              const [bx, by, bw, bh] = lastDetectedBusBox;
+              const cropH = bh * 0.55;
+              workCanvas.width = Math.max(1, Math.floor(bw));
+              workCanvas.height = Math.max(1, Math.floor(cropH));
+              workCtx.drawImage(video, bx, by, bw, cropH, 0, 0, workCanvas.width, workCanvas.height);
+            } else {
+              workCtx.drawImage(video, 0, 0, workCanvas.width, workCanvas.height);
+            }
+
+            const { data: { text } } = await ocrWorker.recognize(workCanvas);
+            const numbers = text.match(/\d{2,4}/g);
+
+            if (numbers && numbers.length > 0) {
+              const detectedNum = numbers[0];
+              const colorName = lastDetectedColorInfo.name;
+
+              if (targetBusNumber && detectedNum.includes(targetBusNumber)) {
+                vibrate([500, 150, 500, 150, 600]);
+                updateMainUI(
+                  "🎉 타실 버스 도착 확인!",
+                  `기다리시던 [${detectedNum}번] ${colorName}<br>눈앞에 도착했습니다!`,
+                  `탑승 후 위쪽 화면을 치면 [${endStation.name}] 실제 GPS 하차 추적을 시작합니다`,
+                  "mode-match"
+                );
+                speak(`기다리시던 ${detectedNum}번 ${colorName}가 도착했습니다! 탑승하신 뒤 위쪽 화면을 눌러주세요.`, true);
+              } else {
+                vibrate([250, 100, 250]);
+                updateMainUI(
+                  `다른 버스 (${detectedNum}번)`,
+                  `지금 앞의 버스는 [${detectedNum}번]입니다<br>(타실 ${targetBusNumber}번 아님)`,
+                  `지나가면 계속해서 ${targetBusNumber}번을 찾습니다`,
+                  lastDetectedColorInfo.css
+                );
+                speak(`지금 앞의 버스는 ${detectedNum}번입니다. 타실 ${targetBusNumber}번 버스가 아닙니다.`, true);
+              }
+            } else if (!isAuto) {
+              speak("번호가 아직 흐릿합니다. 버스가 조금 더 가까워지면 다시 읽어드립니다.", true);
+            }
+          } catch (e) {
+          } finally {
+            isReadingOCR = false;
+          }
+        }
+
+        function calcMeters(lat1, lon1, lat2, lon2) {
+          const R = 6371000;
+          const dLat = ((lat2 - lat1) * Math.PI) / 180;
+          const dLon = ((lon2 - lon1) * Math.PI) / 180;
+          const a =
+            Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos((lat1 * Math.PI) / 180) *
+              Math.cos((lat2 * Math.PI) / 180) *
+              Math.sin(dLon / 2) *
+              Math.sin(dLon / 2);
+          return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        }
+
+        function startRealGpsDropoffTracking() {
+          stopCameraStream();
+          keepScreenAwake();
+          appStage = 3;
+          preAlertSpoken = false;
+          finalAlertSpoken = false;
+
+          if (!("geolocation" in navigator)) {
+            updateMainUI("GPS 오류", "이 기기에서는 GPS 위치 추적을 지원하지 않습니다", "");
+            speak("이 기기에서는 GPS 위치 추적을 사용할 수 없습니다.", true);
+            return;
+          }
+
+          if (!endStation || !endStation.lat || !endStation.lng) {
+            updateMainUI("좌표 오류", "도착 정류장의 위성 좌표가 확인되지 않았습니다", "정류장 이름으로 다시 검색해 주세요");
+            speak("도착 정류장의 좌표 정보가 불완전합니다. 다시 검색해 주세요.", true);
+            return;
+          }
+
+          vibrate([250, 100, 250]);
+          updateMainUI(
+            `3단계: [${targetBusNumber}번] 실제 GPS 이동 추적 중`,
+            `목적지 [${endStation.name}]까지<br>실시간 거리를 측정하고 있습니다`,
+            "실제 버스가 목적지 250m 이내로 접근할 때만 하차 알람이 울립니다",
+            "color-blue"
+          );
+          leftTitle.textContent = "현재 남은 거리 듣기";
+          leftSub.textContent = "목적지까지 실제 GPS 거리 안내";
+
+          speak(
+            `${targetBusNumber}번 버스 탑승이 확인되었습니다. 지금부터 실제 GPS로 목적지 ${endStation.name} 정류장까지의 거리를 추적합니다. 도착 직전에 강한 진동으로 알려드리겠습니다.`,
+            true
+          );
+
+          gpsWatchId = navigator.geolocation.watchPosition(
+            (pos) => {
+              if (appStage !== 3) return;
+              const curLat = pos.coords.latitude;
+              const curLng = pos.coords.longitude;
+              const dist = Math.round(calcMeters(curLat, curLng, endStation.lat, endStation.lng));
+
+              gpsStatus.textContent = `🛰️ 잔여 ${dist}m`;
+              mainGuide.textContent = `목적지 [${endStation.name}]까지 실제 남은 거리: ${dist}미터`;
+
+              if (dist <= 650 && dist > 250 && !preAlertSpoken) {
+                preAlertSpoken = true;
+                vibrate([300, 150, 300]);
+                updateMainUI(
+                  "곧 하차 준비 (약 1정거장 전)",
+                  `목적지 [${endStation.name}]까지<br>약 ${dist}미터 남았습니다`,
+                  "내릴 준비를 해주세요. 정류장 바로 앞에서 한 번 더 알려드립니다",
+                  "mode-warning"
+                );
+                speak(`하차 준비 안내입니다. 목적지 ${endStation.name} 정류장까지 약 ${dist}미터 남았습니다.`, true);
+              }
+
+              if (dist <= 250 && !finalAlertSpoken) {
+                finalAlertSpoken = true;
+                navigator.geolocation.clearWatch(gpsWatchId);
+                gpsWatchId = null;
+                appStage = 4;
+
+                vibrate([700, 200, 700, 200, 1000]);
+                updateMainUI(
+                  "🚨 지금 하차 벨을 누르세요!",
+                  `목적지 [${endStation.name}]<br>도착 반경(${dist}m) 진입!`,
+                  "지금 바로 하차 벨을 누르세요! (화면을 치면 안내 종료)",
+                  "mode-dropoff"
+                );
+                speak(`주의하세요! 목적지인 ${endStation.name} 정류장에 도착했습니다. 지금 바로 하차 벨을 누르세요!`, true);
+              }
+            },
+            () => {
+              gpsStatus.textContent = "🛰️ GPS 신호 약함";
+              mainGuide.textContent = "GPS 신호를 다시 잡는 중입니다... (창가 쪽으로 이동 권장)";
+            },
+            {
+              enableHighAccuracy: true,
+              maximumAge: 2000,
+              timeout: 10000
+            }
+          );
+        }
+
+        function resetAll() {
+          if (gpsWatchId !== null) {
+            navigator.geolocation.clearWatch(gpsWatchId);
+            gpsWatchId = null;
+          }
+          stopCameraStream();
+          closeInputModal();
+          appStage = 0;
+          startStation = null;
+          endStation = null;
+          validBuses = [];
+
+          routeText.textContent = "🚩 출발지·도착지 입력 대기";
+          gpsStatus.textContent = "🛰️ GPS 대기";
+          leftTitle.textContent = "텍스트 직접 입력";
+          leftSub.textContent = "음성이 안 될 때 출발·도착 입력";
+
+          vibrate(150);
+          updateMainUI(
+            "실전 내비게이션 v2.3",
+            "위쪽 화면을 톡 치고<br>어디서 어디로 가는지 말씀하세요",
+            "예: \"방배역에서 사당역\" 또는 도착지만 \"강남역\""
+          );
+          speak("초기화되었습니다. 위쪽 화면을 톡 치고 출발 정류소와 도착 정류소를 말씀하세요.", true);
+        }
+
+        async function initApp() {
+          speak(lastSpoken, true);
+          try {
+            objectModel = await cocoSsd.load();
+            ocrWorker = await Tesseract.createWorker("eng");
+            await ocrWorker.setParameters({ tessedit_char_whitelist: "0123456789" });
+          } catch (e) {}
+        }
+
+        primaryZone.addEventListener("click", () => {
+          if (appStage === 0) {
+            listenVoiceRoute();
+          } else if (appStage === 1) {
+            startCameraWatch();
+          } else if (appStage === 2) {
+            startRealGpsDropoffTracking();
+          } else {
+            resetAll();
+          }
+        });
+
+        leftSubBtn.addEventListener("click", () => {
+          if (appStage === 0) {
+            openInputModal();
+          } else if (appStage === 1 && validBuses.length > 0) {
+            selectedBusIdx = (selectedBusIdx + 1) % validBuses.length;
+            announceSelectedBus();
+          } else if (appStage === 2) {
+            readBusNumber(false);
+          } else if (appStage === 3) {
+            speak(mainGuide.textContent, true);
+          }
+        });
+
+        let lastRightTap = 0;
+        rightSubBtn.addEventListener("click", () => {
+          const now = Date.now();
+          if (now - lastRightTap < 450) {
+            resetAll();
+            return;
+          }
+          lastRightTap = now;
+          vibrate(120);
+          speak(lastSpoken, true);
+        });
+
+        initApp();
+      })();
+    </script>
+  </body>
+</html>
